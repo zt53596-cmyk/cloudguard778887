@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CloudGuard AI</title>
+  <style>
+    :root { --bg:#f6f7f9; --card:#fff; --text:#1c2430; --muted:#5b6675; --accent:#2563eb; --ok:#15803d; --bad:#b91c1c; --warn:#92400e; --line:#d8dde5; }
+    @media (prefers-color-scheme: dark) {
+      :root { --bg:#12161c; --card:#1b212a; --text:#e8ecf2; --muted:#9aa5b4; --accent:#6ea0ff; --ok:#4ade80; --bad:#f87171; --warn:#fbbf24; --line:#2c3541; }
+    }
+    * { box-sizing: border-box; }
+    body { margin:0; font-family: system-ui, Segoe UI, sans-serif; background:var(--bg); color:var(--text); }
+    main { max-width: 560px; margin: 0 auto; padding: 20px 16px 40px; }
+    h1 { font-size: 1.4rem; margin: 0 0 4px; }
+    .sub { color: var(--muted); margin: 0 0 16px; font-size: .9rem; }
+    .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px; margin-bottom: 14px; }
+    label { display:block; font-size:.85rem; color:var(--muted); margin: 10px 0 4px; }
+    input, select { width:100%; padding:10px; font-size:1rem; border:1px solid var(--line); border-radius:8px; background:var(--bg); color:var(--text); }
+    button { width:100%; margin-top:16px; padding:12px; font-size:1rem; border:0; border-radius:8px; background:var(--accent); color:#fff; cursor:pointer; }
+    button:disabled { opacity:.6; cursor:wait; }
+    .result-class { font-size:1.3rem; font-weight:600; margin:0 0 4px; }
+    .ok { color: var(--ok); } .bad { color: var(--bad); }
+    .warn { color: var(--warn); font-size:.85rem; margin:6px 0 0; }
+    .small { color: var(--muted); font-size:.8rem; margin:6px 0 0; }
+    .hidden { display:none; }
+  </style>
+</head>
+<body>
+<main>
+  <h1>CloudGuard AI</h1>
+  <p class="sub">Educational predictive maintenance demo. Trained on synthetic data and not validated for real industrial use.</p>
+
+  <div class="card">
+    <label for="apiUrl">API address</label>
+    <input id="apiUrl" type="text" value="http://localhost:8000">
+
+    <label for="type">Type</label>
+    <select id="type"><option>L</option><option selected>M</option><option>H</option></select>
+
+    <label for="air">Air temperature [K]</label>
+    <input id="air" type="number" step="any" value="300">
+
+    <label for="process">Process temperature [K]</label>
+    <input id="process" type="number" step="any" value="310">
+
+    <label for="rpm">Rotational speed [rpm]</label>
+    <input id="rpm" type="number" step="any" value="1500">
+
+    <label for="torque">Torque [Nm]</label>
+    <input id="torque" type="number" step="any" value="40">
+
+    <label for="wear">Tool wear [min]</label>
+    <input id="wear" type="number" step="any" value="100">
+
+    <button id="go" type="button">Predict</button>
+  </div>
+
+  <div id="result" class="card hidden" aria-live="polite">
+    <p id="resultClass" class="result-class"></p>
+    <p id="resultProb"></p>
+    <div id="resultWarnings"></div>
+    <p id="resultMeta" class="small"></p>
+    <p id="resultDisclaimer" class="small"></p>
+  </div>
+  <div id="error" class="card hidden bad" role="alert"></div>
+</main>
+
+<script>
+  // Short helper: find an element by its id.
+  const $ = (id) => document.getElementById(id);
+
+  function showError(message) {
+    $("result").classList.add("hidden");
+    $("error").textContent = message;
+    $("error").classList.remove("hidden");
+  }
+
+  async function predict() {
+    $("error").classList.add("hidden");
+    $("go").disabled = true;
+
+    // These names must match the API (backend/app/schemas.py).
+    const payload = {
+      type: $("type").value,
+      air_temperature_k: Number($("air").value),
+      process_temperature_k: Number($("process").value),
+      rotational_speed_rpm: Number($("rpm").value),
+      torque_nm: Number($("torque").value),
+      tool_wear_min: Number($("wear").value),
+    };
+
+    try {
+      const base = $("apiUrl").value.replace(/\/+$/, "");
+      const response = await fetch(base + "/predict", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const body = await response.json();
+
+      if (!response.ok) {
+        // 422 = a value was rejected; 503 = the model is not loaded.
+        const detail = Array.isArray(body.detail)
+          ? body.detail.map((d) => d.loc.slice(1).join(".") + ": " + d.msg).join("; ")
+          : body.detail;
+        showError("Request failed (" + response.status + "): " + detail);
+        return;
+      }
+
+      const failed = body.failure_class === "Machine failure";
+      $("resultClass").textContent = body.failure_class;
+      $("resultClass").className = "result-class " + (failed ? "bad" : "ok");
+      $("resultProb").textContent =
+        "Failure probability: " + (body.failure_probability * 100).toFixed(1) + "%";
+      $("resultMeta").textContent =
+        "Model " + body.model_version + " | decision threshold " + body.decision_threshold;
+      $("resultDisclaimer").textContent = body.disclaimer;
+
+      // textContent (not innerHTML) keeps the page safe from injected HTML.
+      $("resultWarnings").replaceChildren(
+        ...body.warnings.map((text) => {
+          const p = document.createElement("p");
+          p.className = "warn";
+          p.textContent = text;
+          return p;
+        })
+      );
+      $("result").classList.remove("hidden");
+    } catch (err) {
+      showError("Could not reach the API. Is the backend running at the address above?");
+    } finally {
+      $("go").disabled = false;
+    }
+  }
+
+  $("go").addEventListener("click", predict);
+</script>
+</body>
+</html>

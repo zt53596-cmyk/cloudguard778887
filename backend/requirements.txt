@@ -1,0 +1,10 @@
+# ML stack: pinned to the SAME versions as ml/requirements.txt, because a saved
+# scikit-learn model must be loaded with the version that trained it.
+scikit-learn==1.9.1
+pandas==3.0.6
+numpy==2.5.4
+joblib==1.6.0
+
+# Web stack (ranges, not exact pins: these versions were not checked here).
+fastapi>=0.115,<1.0
+uvicorn>=0.30,<1.0
